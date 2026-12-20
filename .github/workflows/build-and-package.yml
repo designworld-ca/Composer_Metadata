@@ -1,3 +1,4 @@
+# 2026-12-20 • Validate browser 3.7.5 and all Python tests on PRs without publishing artifacts.
 # Composer plugin build v1.0.4 — version-consistent Jellyfin 12.2 Linux x64 archives.
 # Runs on pull requests, explicit workflow_dispatch, code push, or v* tag. No Jellyfin DB access.
 # Only build runner downloads .NET SDK and NuGet; no SDK needed on Jellyfin server.

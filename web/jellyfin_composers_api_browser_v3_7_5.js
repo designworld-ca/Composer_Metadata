@@ -1,3 +1,4 @@
+// 2026-12-20 • Consolidate on v3.7.5 with album-artist artwork fallback and generic examples.
 function jellyfinComposerApiBrowserV375() {
     'use strict';
     var VERSION = '3.7.5';

@@ -1,3 +1,4 @@
+// 2026-12-20 • Check artwork fallback and metadata writes with synthetic identifiers.
 /*
  * Composer API Browser v3.7.5 isolated integration tests.
  * Purpose: regression-test existing live-API behavior and Jellyfin 12.2

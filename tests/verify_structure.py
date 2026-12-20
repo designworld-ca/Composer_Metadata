@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 2026-12-20 • Verify the retained 3.7.5 entry point without the unused YAML dependency.
 """Read-only native plugin source checks v1.2.3. Not a substitute for C# compilation.
 Run: python3 tests/verify_structure.py. No files changed.
 """

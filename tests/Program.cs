@@ -1,3 +1,4 @@
+// 2026-12-20 • Use synthetic identities in the isolated SQLite smoke test.
 /*
  * StoreSmoke v1.2.3. In temporary isolated directory only; never touches Jellyfin or production data.
  * Run: dotnet run --project tests/StoreSmoke.csproj -c Release
