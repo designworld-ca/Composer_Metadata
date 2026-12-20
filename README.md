@@ -1,32 +1,43 @@
-# Composer Shared Metadata v1.2.3 — Linux x64 packaging fix
+# Composer Shared Metadata for Jellyfin
 
-This complete source release repairs the **SQLite managed-assembly loading failure** reported after upgrading to plugin v1.2.2.
+The **v1.2.3 plugin** stores shared composer biographies and portraits in a separate SQLite database. **Composer Browser v3.7.5** adds a Composers view to Jellyfin Web and lets administrators edit those records. Browsing leaves Jellyfin's catalog unchanged.
 
-**No SQLite schema change.** Composer Browser v3.7.2 and plugin GUID `4c65902b-e89d-4549-a313-2a204c622e77` are unchanged. The error `CSM510: Could not load file or assembly Microsoft.Data.Sqlite, Version=10.0.13.0` was caused by a plugin runtime dependency-loading issue. The existing v1.2.2 `meta.json` whitelisted only the main plugin DLL, even though the packaging script included dependent assemblies. This version adds all managed SQLite DLLs to Jellyfin's plugin assembly whitelist and verifies the ZIP before publishing.
+This repository targets Jellyfin 12.2 on Linux x64. The browser script and server plugin install separately. If you already run plugin v1.2.3, skip to the browser instructions.
 
-## Install safely
+## Install the server plugin
 
-1. Back up the **entire directory** `/home/roo/runtipi/app-data/migrated/jellyfin/data/config/data/plugins/configurations/ComposerSharedMetadata/` while preserving the database and any `-wal`/`-shm` files. For a consistent snapshot, use SQLite's online backup or stop Jellyfin before copying. Never delete it during upgrade.
-2. Merge the files from this ZIP into the root of your [Composer_Metadata GitHub repository](https://github.com/designworld-ca/Composer_Metadata), preserving `.github/` and `plugin/` paths. Review local modifications first. Commit and push.
-3. Run **Build native Composer plugin**. It must publish a Linux x64 artifact whose ZIP `meta.json` is version `1.2.3.0` and whose `assemblies` array lists `Microsoft.Data.Sqlite.dll` and `SQLitePCLRaw` dependencies. The build now checks ZIP structure.
-4. Run **Publish Composer repository manifest**. It publishes a new release **v1.2.3**, not an overwrite of v1.2.2.
-5. In Jellyfin, update the plugin from Catalog, restart Runtipi Jellyfin, then confirm `api.getJSON(api.getUrl("ComposerSharedMetadata/health"))` reports `pluginVersion: "1.2.3"`.
-6. Verify `api.getJSON(api.getUrl("ComposerSharedMetadata/records"))` loads the saved 8 records. Only then inspect the composer portraits. No browser update required.
+1. For an existing installation, stop Jellyfin and back up its configuration, including the entire `ComposerSharedMetadata/` directory under the plugins configuration path if present. Keep the database and any WAL and SHM files together. Restart Jellyfin.
+2. In the Jellyfin dashboard, open Plugins → Repositories. Add the repository URL below, then open the plugin catalog and install **Composer Shared Metadata**. Use the [release page](https://github.com/designworld-ca/Composer_Metadata/releases/tag/v1.2.3) to check the Linux x64 installer.
+3. Restart Jellyfin. Confirm plugin v1.2.3 is active and check the server log for `CSM100`.
 
-## Additional diagnostics (read-only)
+Repository URL
 
-```bash
-# On the Runtipi host, find the installed plugin binaries. No files modified.
-sudo find /home/roo/runtipi/app-data/migrated/jellyfin/data/config/data/plugins \
-  -maxdepth 3 -type f \( -name 'Microsoft.Data.Sqlite.dll' -o -name 'SQLitePCLRaw*.dll' -o -name 'meta.json' \) -print
+```text
+https://raw.githubusercontent.com/designworld-ca/Composer_Metadata/main/manifest.json
 ```
 
-You can also download the actual v1.2.3 installation ZIP from GitHub Releases and run:
+## Install Composer Browser v3.7.5
+
+1. In JavaScript Injector, back up the existing Composer Browser entry if you have one.
+2. Paste the entire [browser script](web/jellyfin_composers_api_browser_v3_7_5.js) into a new or existing entry. Keep only one Composer Browser entry enabled.
+3. Save and reload Jellyfin Web with **Ctrl+Shift+R**. Run `window.__jfComposerApiV31.status().version` in the browser console and check for `3.7.5`.
+4. Open Music → Composers. Check a saved biography and open an album. If no cover is available, the browser can display the album artist's portrait. This leaves the source artwork unchanged.
+
+See [upgrade and rollback instructions](docs/UPDATE_NOTES.md), [logging](docs/LOGGING.md) and the [changelog](CHANGELOG.md).
+
+## Validate a checkout
+
+Run from the repository root with Node.js 18+, Python 3.11+ and the .NET 10 SDK. The .NET build restores its dependencies from NuGet. Tests use synthetic records and temporary storage.
 
 ```bash
-python3 tools/verify_composer_install_zip.py \
-  --archive jellyfin-composer-shared-metadata-1.2.3-linux-x64-install.zip \
-  --expected-version 1.2.3
+sha256sum -c SHA256SUMS.txt
+node --check web/jellyfin_composers_api_browser_v3_7_5.js
+node tests/test_composer_api_v3_7_5.js
+python3 tests/preflight_source.py --version 1.2.3
+python3 tests/verify_structure.py
+python3 -m unittest discover -s tests
+dotnet build plugin/Jellyfin.Plugin.ComposerSharedMetadata.csproj -c Release
+dotnet run --project tests/StoreSmoke.csproj -c Release
 ```
 
-**Known validation limitation:** This workspace cannot run .NET SDK compilation or inspect your live Jellyfin server. Static ZIP checks and simulated packager tests cannot prove the server will load the plugin. If CSM510 persists, inspect the installed plugin directory and its managed DLLs. Do not touch SQLite files.
+The source checksums cover the files listed in SHA256SUMS.txt. The release catalog, artwork and generated installer have separate lifecycles. See [build notes](BUILD_REQUIRED.txt) for installer verification.

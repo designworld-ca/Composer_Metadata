@@ -1,10 +1,15 @@
-# Upgrade and diagnostics — 1.2.2 / 3.7.2
+# Upgrade and rollback
 
-- The JavaScript Injector must be upgraded separately from the Jellyfin plugin. Make sure only one Composer script is active.
-- First use Browser 3.7.2 with plugin 1.2.1; this can address the Back and image-cache bugs immediately.
-- To remove the build warnings, merge the C# and workflow files, run Build native Composer plugin, then publish the newly compiled Linux x64 release and manifest as v1.2.2.
-- Before changes, back up the entire Jellyfin `/config` volume and the independent `ComposerSharedMetadata/composer_metadata.sqlite3` file.
-- The SQLite schema and plugin GUID remain unchanged. The source ZIP is not installable directly.
-- Diagnostic for an absent portrait: in the browser console check whether a shared record for the composer has an `imageFile` marker; if yes and image-data GET fails, inspect the request's HTTP status and Jellyfin CSM logs. Never paste base64 images or authentication headers publicly.
-- No destructive maintenance or backfill is attempted.
-- `actions/upload-artifact@v6` uses Node 24 and requires a runner version of at least 2.327.1; GitHub-hosted ubuntu-24.04 runners are supported.
+## Browser v3.7.5 with plugin v1.2.3
+
+Follow the [installation steps](../README.md#install-composer-browser-v375). The browser upgrade requires no database migration, plugin rebuild or metadata rescan. Keep the previous script locally until you finish testing.
+
+- Open an album with a known cover. Its artwork should still appear.
+- Open an album without cover art. After checking available album and tagged track artwork, the browser looks for a matching album artist by ID or exact name. The composer's own portrait qualifies only when the composer is that album artist. A missing picture should leave the album link usable.
+- Check a saved portrait in a second browser. For missing images, inspect the request status and [server logs](LOGGING.md). Remove private paths, identifiers, authentication headers and image data before sharing diagnostics.
+
+To roll back, replace the script with the saved copy, disable any duplicate entries and hard-refresh. Leave the plugin configuration directory intact.
+
+## Server troubleshooting
+
+Plugin v1.2.3 fixes a SQLite dependency loading failure in v1.2.2. If the log shows CSM510 with a missing Microsoft.Data.Sqlite assembly, check that the installed plugin contains the managed SQLite dependencies and lists them in meta.json. Verify the downloaded archive with the [build instructions](../BUILD_REQUIRED.txt) before reinstalling. Preserve the complete configuration backup.
