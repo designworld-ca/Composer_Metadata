@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 2026-12-20 • Verify the retained 3.7.5 entry point without the unused YAML dependency.
 """Read-only native plugin source checks v1.2.3. Not a substitute for C# compilation.
 Run: python3 tests/verify_structure.py. No files changed.
 """
@@ -6,7 +7,6 @@ from pathlib import Path
 import re
 import sys
 import xml.etree.ElementTree as ET
-import yaml
 root=Path(__file__).resolve().parents[1]
 project=ET.parse(root/'plugin/Jellyfin.Plugin.ComposerSharedMetadata.csproj').getroot()
 props={e.tag:e.text for e in project.iter() if e.tag in ('TargetFramework','Version')}
@@ -27,5 +27,5 @@ assert 'jellyfin.db' not in re.sub(r'/\*.*?\*/','',store,flags=re.S).lower()
 flow=(root/'.github/workflows/build-and-package.yml').read_text()
 assert 'setup-dotnet@v5' in flow and 'dotnet run --project tests/StoreSmoke.csproj' in flow
 assert 'linux-x64' in flow and 'out/linux-arm64' not in flow
-assert (root/'web/jellyfin_composers_api_browser_v3_7_2.js').exists()
+assert (root/'web/jellyfin_composers_api_browser_v3_7_5.js').exists()
 print('PASS: C# project targets 12.2/net10, separate SQLite, admin PUT, revision guard, build workflow and web file')

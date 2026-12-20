@@ -1,14 +1,16 @@
+# 2026-12-20 • Validate browser 3.7.5 and all Python tests on PRs without publishing artifacts.
 # Composer plugin build v1.0.4 — version-consistent Jellyfin 12.2 Linux x64 archives.
-# Runs on explicit workflow_dispatch, code push, or v* tag. No Jellyfin DB access.
+# Runs on pull requests, explicit workflow_dispatch, code push, or v* tag. No Jellyfin DB access.
 # Only build runner downloads .NET SDK and NuGet; no SDK needed on Jellyfin server.
 name: Build native Composer plugin
 on:
   workflow_dispatch:
+  pull_request:
   push:
     branches: [main, master]
     tags: ["v*"]
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -29,12 +31,14 @@ jobs:
         run: dotnet build plugin/Jellyfin.Plugin.ComposerSharedMetadata.csproj --configuration Release
       - name: Test SQLite store using separate temp DB
         run: dotnet run --project tests/StoreSmoke.csproj --configuration Release
-      - name: Verify logging coverage and privacy invariants
-        run: python3 -m unittest discover -s tests -p test_logging.py -v
+      - name: Verify source layout and run Python regression tests
+        run: |
+          python3 tests/verify_structure.py
+          python3 -m unittest discover -s tests -v
       - name: Test the Composer Browser
         run: |
-          node --check web/jellyfin_composers_api_browser_v3_7_2.js
-          node tests/test_composer_api_v3_7_2.js
+          node --check web/jellyfin_composers_api_browser_v3_7_5.js
+          node tests/test_composer_api_v3_7_5.js
       - name: Publish Linux x64 plugin libraries
         run: |
           dotnet publish plugin/Jellyfin.Plugin.ComposerSharedMetadata.csproj --configuration Release -r linux-x64 --self-contained false --output out/linux-x64
@@ -58,6 +62,7 @@ jobs:
           python3 tools/prepare_x64_release.py --archive "$ZIP" --release-tag "$EXPECTED_TAG"
           python3 tools/verify_composer_install_zip.py --archive "$ZIP" --expected-version "$EXPECTED_VERSION" --strict
       - name: Upload built install ZIPs
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.version.outputs.EXPECTED_ARTIFACT }}

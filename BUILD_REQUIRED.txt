@@ -1,14 +1,13 @@
-Composer Shared Metadata v1.2.3 — SOURCE ONLY
+Composer Shared Metadata v1.2.3 • Jellyfin 12.2 • Linux x64
 
-This ZIP is not a precompiled Jellyfin plugin installer. It is the complete
-source tree needed for a Linux x64 build of Jellyfin 12.2/.NET 10.
+The source archive requires a build. Composer Browser v3.7.5 installs separately
+from web/ and does not require compiling the plugin.
 
-To produce an installable ZIP, merge into the Composer_Metadata GitHub repo,
-then run Build native Composer plugin and Publish Composer repository manifest.
+Run the Build native Composer plugin workflow for the Linux x64 installer.
+Pull request builds validate the package without uploading an installer.
+To check a downloaded installer from the repository root, run
 
-This release fixes the missing Microsoft.Data.Sqlite 10.0.13.0 assembly failure
-by including all managed SQLite DLLs in meta.json.assemblies, verifying the
-published DLL identities using .NET, and checking the compiled release ZIP.
+python3 tools/verify_composer_install_zip.py --archive jellyfin-composer-shared-metadata-1.2.3-linux-x64-install.zip --expected-version 1.2.3 --strict
 
-Plugin GUID and SQLite database schema remain unchanged. No database migration.
-Composer Browser v3.7.2 is included, unchanged. Do not overwrite live SQLite DBs.
+Keep the existing plugin GUID and SQLite schema. The manual publisher is for
+a new plugin release. Browser-only changes need no new plugin release.

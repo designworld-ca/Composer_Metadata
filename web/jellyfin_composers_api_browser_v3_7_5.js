@@ -1,11 +1,12 @@
-function jellyfinComposerApiBrowserV372() {
+// 2026-12-20 • Consolidate on v3.7.5 with album-artist artwork fallback and generic examples.
+function jellyfinComposerApiBrowserV375() {
     'use strict';
-    var VERSION = '3.7.2';
+    var VERSION = '3.7.5';
     var KEY = '__jfComposerApiV31';
     if (window[KEY] && window[KEY].loaded) { return; }
 
     /*
-     * Jellyfin Composer API Browser v3.7.2
+     * Jellyfin Composer API Browser v3.7.5
      * Target: Jellyfin 12.2 Web (Modern/Legacy), JavaScript Injector.
      *
      * PURPOSE
@@ -20,8 +21,12 @@ function jellyfinComposerApiBrowserV372() {
      * - Retrieve Composer credits on ALL Audio items using GET /Items and
      *   Fields=People. Only list names found on actual songs.
      * - Split semicolon-delimited Person names for display, e.g.
-     *   "Colin Cripps;Kathleen Edwards" becomes TWO composer views.
+     *   "Casey Sample;Kim Example" becomes TWO composer views.
      * - Album attribution uses real track AlbumIds (one song is enough).
+     * - Album covers retain AlbumPrimaryImageTag from Audio DTOs. If absent,
+     *   lazily try album metadata, tagged artwork from all album tracks,
+     *   and then the exact album-artist portrait; only afterward probe a few
+     *   untagged song URLs. All fallbacks are read-only; no catalog scan.
      * - Display composer pictures/biographies and album covers; on demand,
      *   use an exact-name MusicArtist match as a read-only image/bio fallback.
      * - Add Composers beside the actual Material UI Artists tab in Jellyfin 12.2
@@ -92,9 +97,23 @@ function jellyfinComposerApiBrowserV372() {
      * - Copy-from-Artist image requires authenticated image access from Web.
      * - Plugin overlays remain separate from Jellyfin metadata scans.
      * - Rename Person is intentionally disabled; could sever track credits.
+     * - v3.7.3: Album cover fallback uses the authoritative album image tag,
+     *   album metadata, then credited-track art if necessary. An image error
+     *   never affects the clickable album card or SQLite composer overlays.
+     * - v3.7.4: when those fail, query all Audio tracks belonging to the same
+     *   MusicAlbum (including uncredited songs) for embedded Primary images.
+     *   Album-wide lookups are lazy, capped at three concurrent calls, cached
+     *   per album, and do not affect composer album-credit attribution.
+     * - v3.7.5: album/track image tags can all be absent. After checking those,
+     *   use a matched album MusicArtist portrait or the displayed composer's
+     *   portrait ONLY when their names match an actual album-artist credit.
+     *   Portrait is labeled as an artist fallback, not genuine album art.
+     *   All checks are read-only, lazy, and cached. Never borrow a random
+     *   composer's photo for an unrelated album or for Various Artists.
      */
 
-    // Composer Browser v3.7.1: retain fast first display and verified SQLite saves; decode HTTP errors safely.
+    // Composer Browser v3.7.5: on-demand lookups of ALL album tracks for embedded art,
+    // not merely tracks credited to the composer. No writes or initial bulk lookup.
 
     var PREFIX = '[Composer API Browser ' + VERSION + ']';
     var PANEL = 'jfca-v31-panel';
@@ -117,6 +136,12 @@ function jellyfinComposerApiBrowserV372() {
     var uncreditedPeople = [];
     var splitPeople = [];
     var detailsCache = {};
+    var albumImageLookup = Object.create(null);
+    var albumTrackLookup = Object.create(null);
+    var albumArtistItemLookup = Object.create(null);
+    var albumTrackQueue = [];
+    var albumTrackActive = 0;
+    var ALBUM_TRACK_LOOKUP_LIMIT = 3;
     var artistMatchCache = Object.create(null);
     var artistLookupQueue = [];
     var artistLookupActive = 0;
@@ -150,7 +175,7 @@ function jellyfinComposerApiBrowserV372() {
     var editorBusy = false;
     var virtualStoreKey = 'jfca-v330-virtual:';
     var MAX_IMAGE_BYTES = 6 * 1024 * 1024;
-    // Jellyfin 12.2 Composer Shared Metadata native SQLite plugin v1.2.0 (independent of jellyfin.db).
+    // Jellyfin 12.2 Composer Shared Metadata native SQLite plugin v1.2.3 (independent of jellyfin.db).
     var sharedReady = false;
     var sharedRecords = Object.create(null);
     var sharedError = '';
@@ -489,7 +514,7 @@ function jellyfinComposerApiBrowserV372() {
         lastPeopleTotal = Number.isFinite(total) ? total : all.length;
         return rawPeople;
     }
-    // A single paginated Audio scan avoids 567 per-person queries on startup.
+    // A single paginated Audio scan avoids repeated per-person queries on startup.
     // Collect only the track data needed to build album cards.
     async function fetchTrackComposerIndex() {
         var index = 0, pages = 0, total = Infinity;
@@ -528,6 +553,10 @@ function jellyfinComposerApiBrowserV372() {
                             byName[key].tracks.push({
                                 Id:track.Id, Name:track.Name, Album:track.Album,
                                 AlbumId:track.AlbumId, AlbumArtists:track.AlbumArtists,
+                                AlbumPrimaryImageTag:track.AlbumPrimaryImageTag,
+                                PrimaryImageTag:track.ImageTags && track.ImageTags.Primary,
+                                ParentPrimaryImageItemId:track.ParentPrimaryImageItemId,
+                                ParentPrimaryImageTag:track.ParentPrimaryImageTag,
                                 IndexNumber:track.IndexNumber,
                                 ParentIndexNumber:track.ParentIndexNumber,
                                 ProductionYear:track.ProductionYear
@@ -546,7 +575,7 @@ function jellyfinComposerApiBrowserV372() {
             throw new Error('Audio scan reached its page limit; cannot safely determine active composers.');
         }
         // Refuse to hide every Person if the audio endpoint failed to include
-        // People relationships. This is not evidence that 567 People are orphans.
+        // People relationships. This is not evidence that all People are orphans.
         if (scanned > 0 && credited === 0 && rawPeople.length > 0) {
             throw new Error('No Composer credits appeared in scanned Audio People fields. Nothing was filtered; check Fields=People on this Jellyfin server.');
         }
@@ -671,11 +700,26 @@ function jellyfinComposerApiBrowserV372() {
             if (!byKey[key]) {
                 byKey[key] = {
                     id: albumId, name: norm(t.Album) || '(Unknown album)',
-                    artist: artistNames,
-                    tracks: [], year: t.ProductionYear || null
+                    artist: artistNames, imageTag: norm(t.AlbumPrimaryImageTag),
+                    artistItems: [], tracks: [], year: t.ProductionYear || null
                 };
                 list.push(byKey[key]);
             }
+            // Some tracks omit AlbumPrimaryImageTag. Keep the first usable
+            // album tag from any credited track in this group.
+            if (!byKey[key].imageTag && norm(t.AlbumPrimaryImageTag)) {
+                byKey[key].imageTag = norm(t.AlbumPrimaryImageTag);
+            }
+            // Keep authoritative AlbumArtists references for picture fallback.
+            // They do not change credited composer songs or album grouping.
+            (Array.isArray(t.AlbumArtists) ? t.AlbumArtists : []).forEach(function (item) {
+                var name = norm(typeof item === 'string' ? item : item && item.Name);
+                var artistId = norm(item && typeof item === 'object' && item.Id);
+                if (!name || byKey[key].artistItems.some(function (a) {
+                    return personNameKey(a.Name) === personNameKey(name);
+                })) { return; }
+                byKey[key].artistItems.push({Name:name, Id:artistId});
+            });
             // If Jellyfin returns duplicate audio items, count a track only once.
             if (!byKey[key]._seen) { byKey[key]._seen = {}; }
             if (!byKey[key]._seen[t.Id]) {
@@ -803,6 +847,243 @@ function jellyfinComposerApiBrowserV372() {
             pic.addEventListener('error', function () { pic.remove(); });
             pic.src = src;
             block.appendChild(pic);
+        }
+        return block;
+    }
+    // Album art is not always available from an untagged album image URL.
+    // Jellyfin can expose the album tag on an Audio item, on the album DTO,
+    // or only on the track that embeds the image. Keep the initial request
+    // lazy (img.loading) and use the next sources only after an image error.
+    // This never modifies any Jellyfin item or the Composer SQLite database.
+    function albumItemImage(albumId) {
+        if (!albumImageLookup[albumId]) {
+            albumImageLookup[albumId] = json('Items/' + encodeURIComponent(albumId), {
+                UserId: currentUserId()
+            }).catch(function () { return null; });
+        }
+        return albumImageLookup[albumId];
+    }
+    // Jellyfin may derive a MusicAlbum image from the first audio track with
+    // embedded art (which might NOT be a track written by this composer).
+    // Fetch the album's whole track list only after normal sources fail. Keep
+    // this separate from composer credit indexing: the full album query must
+    // NEVER add uncredited tracks to a composer's albums or counts.
+    function lookupAllAlbumTracks(albumId) {
+        if (!albumId) { return Promise.resolve([]); }
+        if (albumTrackLookup[albumId]) { return albumTrackLookup[albumId]; }
+        albumTrackLookup[albumId] = new Promise(function (resolve) {
+            albumTrackQueue.push({id:albumId, resolve:resolve});
+            runAlbumTrackLookupQueue();
+        });
+        return albumTrackLookup[albumId];
+    }
+    function runAlbumTrackLookupQueue() {
+        while (albumTrackActive < ALBUM_TRACK_LOOKUP_LIMIT && albumTrackQueue.length) {
+            runSingleAlbumTrackLookup(albumTrackQueue.shift());
+        }
+    }
+    function runSingleAlbumTrackLookup(work) {
+        albumTrackActive++;
+        // AlbumIds matches MusicAlbum across disc folders; ParentId is a
+        // fallback if the server does not implement that filter as expected.
+        json('Items', {
+            UserId:currentUserId(), AlbumIds:work.id, IncludeItemTypes:'Audio',
+            Recursive:'true', StartIndex:0, Limit:200,
+            ImageTypeLimit:1, EnableImageTypes:'Primary'
+        }).then(function (reply) {
+            var rows = reply && Array.isArray(reply.Items) ? reply.Items : [];
+            if (rows.length) { return rows; }
+            return json('Items', {
+                UserId:currentUserId(), ParentId:work.id, IncludeItemTypes:'Audio',
+                Recursive:'true', StartIndex:0, Limit:200,
+                ImageTypeLimit:1, EnableImageTypes:'Primary'
+            }).then(function (fallback) { return fallback && fallback.Items || []; });
+        }).then(function (rows) {
+            // Protect against accidental results outside this album.
+            work.resolve(rows.filter(function (item) {
+                return item && item.Id && (!item.AlbumId ||
+                    norm(item.AlbumId).toLowerCase() === norm(work.id).toLowerCase());
+            }));
+        }).catch(function (error) {
+            console.warn(PREFIX, 'Read-only album art lookup failed:',
+                error && (error.message || error.status) || 'unavailable');
+            work.resolve([]);
+        }).then(function () {
+            albumTrackActive--;
+            runAlbumTrackLookupQueue();
+        });
+    }
+    // Read-only MusicArtist resolver for album cards. An artist portrait is not
+    // an album cover; return it only when Jellyfin associates that exact artist
+    // with this album. Avoid fuzzy matches and a blind composer fallback.
+    function lookupMusicArtistByName(name) {
+        var key = personNameKey(name);
+        if (!key || key === 'various artists') { return Promise.resolve(null); }
+        if (!artistMatchCache[key]) { artistMatchCache[key] = queueArtistLookup(name); }
+        return artistMatchCache[key];
+    }
+    function lookupMusicArtistById(artistId) {
+        if (!/^[0-9a-f-]{32,36}$/i.test(norm(artistId))) { return Promise.resolve(null); }
+        if (!albumArtistItemLookup[artistId]) {
+            albumArtistItemLookup[artistId] = json('Items/' + encodeURIComponent(artistId), {
+                UserId:currentUserId()
+            }).catch(function () { return null; });
+        }
+        return albumArtistItemLookup[artistId];
+    }
+    async function matchedAlbumArtistArtwork(album, albumItem, detail) {
+        var artistItems = [];
+        function addItems(items) {
+            (Array.isArray(items) ? items : []).forEach(function (entry) {
+                var name = norm(typeof entry === 'string' ? entry : entry && entry.Name);
+                var ident = norm(entry && typeof entry === 'object' && entry.Id);
+                if (!name || personNameKey(name) === 'various artists') { return; }
+                if (!artistItems.some(function (item) { return personNameKey(item.Name) === personNameKey(name); })) {
+                    artistItems.push({Name:name, Id:ident});
+                }
+            });
+        }
+        addItems(album.artistItems);
+        addItems(albumItem && albumItem.AlbumArtists);
+        // Do not query broadly by composer name when the album has no artist
+        // association: many composers contribute songs to unrelated albums.
+        var photos = [];
+        for (var i = 0; i < artistItems.length && i < 3; i++) {
+            var artist = artistItems[i];
+            var item = await lookupMusicArtistById(artist.Id);
+            if (!item || personNameKey(item.Name) !== personNameKey(artist.Name)) {
+                item = await lookupMusicArtistByName(artist.Name);
+            }
+            if (item && item.Id && personNameKey(item.Name) === personNameKey(artist.Name)) {
+                // Artist image metadata can also omit its tag in some builds.
+                // One forced Primary URL is safe after an exact artist match.
+                var tag = item.ImageTags && item.ImageTags.Primary;
+                photos.push({id:item.Id,tag:tag || '',force:!tag});
+            }
+            if (detail && detail.person && personNameKey(detail.person.Name) === personNameKey(artist.Name)) {
+                // A composer's picture may be stored in the separate SQLite
+                // overlay. Use it only when they ARE this album artist.
+                if (detail.person._jfcaImageDataUrl) {
+                    photos.push({data:detail.person._jfcaImageDataUrl});
+                } else if (detail.person.ImageTags && detail.person.ImageTags.Primary) {
+                    photos.push({id:detail.person.Id,tag:detail.person.ImageTags.Primary});
+                }
+                if (detail.artist && detail.artist.Id && detail.artist.ImageTags && detail.artist.ImageTags.Primary &&
+                    personNameKey(detail.artist.Name) === personNameKey(artist.Name)) {
+                    photos.push({id:detail.artist.Id,tag:detail.artist.ImageTags.Primary});
+                }
+            }
+        }
+        return photos;
+    }
+    function albumPortrait(album, detail) {
+        var block = elem('div', 'jfca-picture');
+        block.appendChild(elem('span', 'jfca-initial', norm(album.name).slice(0, 1).toUpperCase() || '♪'));
+        var pic = elem('img', 'jfca-img');
+        pic.loading = 'lazy'; pic.alt = album.name || 'Album artwork';
+        var attempted = Object.create(null);
+        var queued = [];
+        var metadataTried = false;
+        var fullAlbumTried = false;
+        var artistTried = false;
+        var untaggedTried = false;
+        var albumDTO = null;
+        var fullAlbumRows = [];
+        function enqueue(itemId, tag, force, kind) {
+            if (!itemId) { return; }
+            var src = image(itemId, tag, 320, force);
+            enqueueUrl(src, kind || 'album');
+        }
+        function enqueueUrl(src, kind) {
+            if (src && !attempted[src] && !queued.some(function (a) { return a.src === src; })) {
+                queued.push({src:src, kind:kind || 'album'});
+            }
+        }
+        function enqueueTrackTags(tracks) {
+            (tracks || []).forEach(function (track) {
+                enqueue(track.ParentPrimaryImageItemId, track.ParentPrimaryImageTag, false, 'track');
+                enqueue(track.Id, track.PrimaryImageTag || (track.ImageTags && track.ImageTags.Primary), false, 'track');
+            });
+        }
+        function enqueueUntaggedTrackProbes() {
+            var probes = 0;
+            (album.tracks || []).concat(fullAlbumRows).forEach(function (track) {
+                if (probes >= 8 || !track || !track.Id) { return; }
+                if (track.PrimaryImageTag || (track.ImageTags && track.ImageTags.Primary)) { return; }
+                enqueue(track.Id, '', true, 'track');
+                probes++;
+            });
+        }
+        function displayNext() {
+            if (!block.isConnected) { return; }
+            while (queued.length) {
+                var next = queued.shift();
+                if (attempted[next.src]) { continue; }
+                attempted[next.src] = true;
+                block.dataset.artworkSource = next.kind;
+                pic.alt = next.kind === 'album-artist' ?
+                    'Album artist portrait (album artwork unavailable)' :
+                    (album.name || 'Album artwork');
+                pic.src = next.src;
+                return;
+            }
+            if (!metadataTried) {
+                metadataTried = true;
+                albumItemImage(album.id).then(function (item) {
+                    if (!block.isConnected) { return; }
+                    albumDTO = item;
+                    enqueue(album.id, item && item.ImageTags && item.ImageTags.Primary, false);
+                    enqueue(item && item.ParentPrimaryImageItemId,
+                        item && item.ParentPrimaryImageTag, false);
+                    enqueueTrackTags(album.tracks);
+                    displayNext();
+                });
+                return;
+            }
+            if (!fullAlbumTried && album.id) {
+                fullAlbumTried = true;
+                lookupAllAlbumTracks(album.id).then(function (tracks) {
+                    if (!block.isConnected) { return; }
+                    fullAlbumRows = tracks;
+                    enqueueTrackTags(tracks);
+                    displayNext();
+                });
+                return;
+            }
+            if (!artistTried) {
+                artistTried = true;
+                matchedAlbumArtistArtwork(album, albumDTO, detail).then(function (sources) {
+                    if (!block.isConnected) { return; }
+                    sources.forEach(function (source) {
+                        if (source.data) { enqueueUrl(source.data, 'album-artist'); }
+                        else { enqueue(source.id, source.tag, !!source.force, 'album-artist'); }
+                    });
+                    displayNext();
+                }).catch(function (error) {
+                    console.warn(PREFIX, 'Read-only album-artist picture lookup failed:',
+                        error && (error.message || error.status) || 'unavailable');
+                    displayNext();
+                });
+                return;
+            }
+            if (!untaggedTried) {
+                untaggedTried = true;
+                // Last chance for Jellyfin's silent embedded-art image service.
+                // Cap requests; do not delay the explicit album-artist fallback.
+                enqueueUntaggedTrackProbes();
+                displayNext();
+                return;
+            }
+            pic.remove(); // Retain placeholder and clickable album link.
+        }
+        pic.addEventListener('error', displayNext);
+        block.appendChild(pic);
+        enqueue(album.id, album.imageTag, true);
+        var first = queued.shift();
+        if (first) {
+            attempted[first.src] = true;
+            block.dataset.artworkSource = first.kind;
+            pic.src = first.src;
         }
         return block;
     }
@@ -966,7 +1247,7 @@ function jellyfinComposerApiBrowserV372() {
             if (album.id) {
                 var open = btn('', 'jfca-card');
                 open.dataset.albumId = album.id;
-                open.appendChild(portrait({Id:album.id}, album.name, 320, '', true));
+                open.appendChild(albumPortrait(album, detail));
                 open.appendChild(elem('div', 'jfca-album-name', album.name));
                 tile.appendChild(open);
             } else {
@@ -1390,7 +1671,7 @@ function jellyfinComposerApiBrowserV372() {
     var api = {
         loaded: true, version: VERSION,
         show: function () { return show(false); },
-        refresh: function () { detailsCache = {}; lastLoaded = 0; return show(true); },
+        refresh: function () { detailsCache = {}; albumImageLookup = Object.create(null); albumTrackLookup = Object.create(null); albumArtistItemLookup = Object.create(null); lastLoaded = 0; return show(true); },
         close: hide,
         status: function () {
             return {loaded:true, version:VERSION, apiAvailable:!!(window.ApiClient && window.ApiClient.getJSON),
@@ -1440,4 +1721,4 @@ function jellyfinComposerApiBrowserV372() {
     } else { navigation(); }
     console.info(PREFIX, 'Loaded; API is source of truth (no embedded Composer catalog).');
 }
-jellyfinComposerApiBrowserV372();
+jellyfinComposerApiBrowserV375();
